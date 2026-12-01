@@ -1,9 +1,10 @@
 import json
+from datetime import datetime, timezone
 from urllib.parse import quote_plus
 from typing import Union
 
 import discord
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 from utils import aiohttp_wrap as aw
 from utils import dict_manip as dm
@@ -17,11 +18,16 @@ class OSRS(commands.Cog):
         self.aio_session = bot.aio_session
         self.redis_client = bot.redis_client
 
-        self.items_uri = "https://rsbuddy.com/exchange/names.json"
-        # self.api_uri = 'https://api.rsbuddy.com/grandExchange?a=guidePrice&i={}'
-        self.prices_uri = "https://storage.googleapis.com/osb-exchange/summary.json"
+        self.items_uri = "https://prices.runescape.wiki/api/v2/osrs/mapping"
+        self.prices_uri = "https://prices.runescape.wiki/api/v2/osrs/latest"
+        self.item_cache_key = "osrs_item_mapping"
+        self.api_headers = {
+            "User-Agent": "Qtbot OSRS GE checker (https://github.com/naught0/qtbot)"
+        }
 
-        self.player_uri = "http://services.runescape.com/m=hiscore_oldschool/index_lite.ws?player={}"
+        self.player_uri = (
+            "http://services.runescape.com/m=hiscore_oldschool/index_lite.ws?player={}"
+        )
         self.player_click_uri = "http://services.runescape.com/m=hiscore_oldschool/hiscorepersonal.ws?user1={}"
         self.skills = [
             "Overall",
@@ -86,9 +92,42 @@ class OSRS(commands.Cog):
         self.user_missing = "Please either add a username or supply one."
         self.user_not_exist = "Couldn't find a user matching {}"
         self.color = discord.Color.dark_gold()
+        self.item_data = {}
 
-        with open("data/item-data.json") as f:
-            self.item_data = json.load(f)
+    def cog_unload(self):
+        self.refresh_item_data.cancel()
+
+    @tasks.loop(hours=24)
+    async def refresh_item_data(self):
+        """Refresh the GE item mapping once per day and cache it in Redis."""
+        cached_items = await self.redis_client.get(self.item_cache_key)
+        if cached_items:
+            self.item_data = json.loads(cached_items)
+
+        items = await aw.aio_get_json(
+            self.aio_session,
+            self.items_uri,
+            headers=self.api_headers,
+        )
+        if not items:
+            return
+
+        self.item_data = {
+            item["name"].lower(): {
+                "id": str(item["id"]),
+                "name": item["name"],
+            }
+            for item in items
+        }
+        await self.redis_client.set(
+            self.item_cache_key,
+            json.dumps(self.item_data),
+            ex=48 * 60 * 60,
+        )
+
+    @refresh_item_data.before_loop
+    async def before_refresh_item_data(self):
+        await self.bot.wait_until_ready()
 
     @staticmethod
     def get_level(stat: str) -> int:
@@ -116,7 +155,9 @@ class OSRS(commands.Cog):
     async def get_user_info(self, username: str) -> Union[dict, None]:
         """Helper method to see whether a user exists, if so, retrieves the data and formats it in a dict
         returns None otherwise"""
-        user_info = await aw.aio_get_text(self.aio_session, self.player_uri.format(quote_plus(username)))
+        user_info = await aw.aio_get_text(
+            self.aio_session, self.player_uri.format(quote_plus(username))
+        )
         if user_info is None:
             return None
 
@@ -127,7 +168,9 @@ class OSRS(commands.Cog):
         # -1's denote no rank or xp
         return dict(zip(self.skills, user_info.split()))
 
-    @commands.group(name="osrs", aliases=["hiscores", "hiscore", "rs"], invoke_without_command=True)
+    @commands.group(
+        name="osrs", aliases=["hiscores", "hiscore", "rs"], invoke_without_command=True
+    )
     async def _osrs(self, ctx, *, username: str = None):
         """Get information about your OSRS stats"""
         image = None
@@ -152,7 +195,9 @@ class OSRS(commands.Cog):
         )
         # See get_user_info for why things are wonky and split like this
         overall = user_info["Overall"].split(",")
-        em.add_field(name="Combat Level", value=self.calc_combat(user_info), inline=False)
+        em.add_field(
+            name="Combat Level", value=self.calc_combat(user_info), inline=False
+        )
         em.add_field(name="Total Level", value=f"{int(overall[1]):,}")
         em.add_field(name="Overall Rank", value=f"{int(overall[0]):,}")
 
@@ -242,18 +287,18 @@ class OSRS(commands.Cog):
         )
         col1 = [
             f":crossed_swords: Combat `{self.calc_combat(user_info)}`",
-            f':heart: Hitpoints `{self.get_level(user_info["Hitpoints"])}`',
-            f':dagger: Attack `{self.get_level(user_info["Attack"])}`',
-            f':fist: Strength `{self.get_level(user_info["Strength"])}`',
+            f":heart: Hitpoints `{self.get_level(user_info['Hitpoints'])}`",
+            f":dagger: Attack `{self.get_level(user_info['Attack'])}`",
+            f":fist: Strength `{self.get_level(user_info['Strength'])}`",
         ]
         col2 = [
-            f':shield: Defence `{self.get_level(user_info["Defense"])}`',
-            f':bow_and_arrow: Range `{self.get_level(user_info["Ranged"])}`',
-            f':sparkles: Magic `{self.get_level(user_info["Magic"])}`',
-            f':pray: Prayer `{self.get_level(user_info["Prayer"])}`',
+            f":shield: Defence `{self.get_level(user_info['Defense'])}`",
+            f":bow_and_arrow: Range `{self.get_level(user_info['Ranged'])}`",
+            f":sparkles: Magic `{self.get_level(user_info['Magic'])}`",
+            f":pray: Prayer `{self.get_level(user_info['Prayer'])}`",
         ]
-        em.add_field(name="\u200B", value="\n".join(col1))
-        em.add_field(name="\u200B", value="\n".join(col2))
+        em.add_field(name="\u200b", value="\n".join(col1))
+        em.add_field(name="\u200b", value="\n".join(col2))
 
         await ctx.send(embed=em)
 
@@ -287,7 +332,9 @@ class OSRS(commands.Cog):
 
     @_osrs.command(name="ge", invoke_without_command=True)
     async def ge_search(self, ctx, *, query):
-        """Get the buying/selling price and quantity of an OSRS item"""
+        """Get the latest buying and selling prices of an OSRS item"""
+        if not self.item_data:
+            return await ctx.error("The OSRS GE item data is still loading. Try again shortly.")
 
         # All items in the JSON are lowercase
         item = query.lower()
@@ -300,80 +347,52 @@ class OSRS(commands.Cog):
             item = dm.get_closest(self.item_data, item)
             item_id = self.item_data[item]["id"]
 
-        if await self.redis_client.exists("osrs_prices"):
-            item_prices = json.loads((await self.redis_client.get("osrs_prices")))
+        price_cache_key = f"osrs_price:{item_id}"
+        if await self.redis_client.exists(price_cache_key):
+            item_price = json.loads(await self.redis_client.get(price_cache_key))
         else:
-            item_prices = await aw.aio_get_json(self.aio_session, self.prices_uri)
+            price_response = await aw.aio_get_json(
+                self.aio_session,
+                self.prices_uri,
+                headers=self.api_headers,
+                params={"id": item_id},
+            )
 
-            if not item_prices:
-                return await ctx.error("The RSBuddy API is dead yet again. Try again in a bit.")
+            item_price = (price_response or {}).get("data", {}).get(str(item_id))
+            if item_price is None:
+                return await ctx.error("No recent GE price is available for that item.")
 
-            await self.redis_client.set("osrs_prices", json.dumps(item_prices), ex=(5 * 60))
+            await self.redis_client.set(
+                price_cache_key, json.dumps(item_price), ex=(5 * 60)
+            )
+
+        def format_price(price):
+            return f"{price:,}gp" if price is not None else "n/a"
+
+        transaction_times = [
+            timestamp
+            for timestamp in (item_price.get("highTime"), item_price.get("lowTime"))
+            if timestamp is not None
+        ]
+        last_transaction = max(transaction_times) if transaction_times else None
 
         # Create pretty embed
         em = discord.Embed(title=item.capitalize(), color=self.color)
-        em.url = f"https://rsbuddy.com/exchange?id={item_id}"
-        em.set_thumbnail(url=f"https://services.runescape.com/m=itemdb_oldschool/obj_big.gif?id={item_id}")
-        em.add_field(name="Buying Price", value=f'{item_prices[item_id]["buy_average"]:,}gp')
-        em.add_field(name="Selling Price", value=f'{item_prices[item_id]["sell_average"]:,}gp')
-        em.add_field(name="Buying Quantity", value=f'{item_prices[item_id]["buy_quantity"]:,}/hr')
-        em.add_field(
-            name="Selling Quantity",
-            value=f'{item_prices[item_id]["sell_quantity"]:,}/hr',
+        em.url = (
+            f"https://oldschool.runescape.wiki/w/Special:Lookup?type=item&id={item_id}"
         )
+        em.set_thumbnail(
+            url=f"https://services.runescape.com/m=itemdb_oldschool/obj_big.gif?id={item_id}"
+        )
+        em.add_field(name="Buying Price", value=format_price(item_price.get("high")))
+        em.add_field(name="Selling Price", value=format_price(item_price.get("low")))
+        em.set_footer(text="Last transaction")
+        if last_transaction is not None:
+            em.timestamp = datetime.fromtimestamp(last_transaction, tz=timezone.utc)
 
         await ctx.send(embed=em)
 
-    @commands.command(name="geupdate")
-    @commands.is_owner()
-    async def _update(self, ctx):
-        """A command to update the OSRS GE item list"""
-        new_items = await aw.aio_get_json(self.aio_session, self.items_uri)
-
-        # This 503's a lot, if not every time, not sure yet
-        if new_items is None:
-            em = discord.Embed(
-                title=":no_entry_sign: RS buddy is serving up a 503!",
-                color=discord.Color.dark_red(),
-            )
-
-            return await ctx.send(embed=em)
-
-        if len(new_items) == len(self.item_data):
-            em = discord.Embed(
-                title=":no_entry_sign: Items already up-to-date boss!",
-                color=discord.Color.dark_red(),
-            )
-
-            return await ctx.send(embed=em)
-
-        filtered_items = {}
-        for item in new_items:
-            filtered_items[new_items[item]["name"].lower()] = {
-                "id": item,
-                "name": new_items[item]["name"],
-            }
-
-        with open("data/item-data.json", "w") as f:
-            json.dump(filtered_items, f, indent=2)
-
-        self.item_data = filtered_items
-
-        num_updated = len(new_items) - len(self.item_data)
-        await ctx.success(f"Updated `{num_updated}` item(s).")
-
-        # The osbuddy api just 503s every time, keeping this commented in the hopes that it works in the future
-        # em = discord.Embed(title=':white_check_mark: Check here',
-        #                    url='https://rsbuddy.com/exchange/names.json',
-        #                    color=self.color)
-        # em.description = ("```py\n"
-        #                   "data = requests.get('https://rsbuddy.com/exchange/names.json').json() d = {}\n\n"
-        #                   "for item in data:\n"
-        #                   "\td[data[item]['name'].lower()] = {'id': item, 'name': data[item]['name']}"
-        #                   "```")
-
-        # await ctx.send(embed=em)
-
-
 async def setup(bot):
-    await bot.add_cog(OSRS(bot))
+    cog = OSRS(bot)
+    await bot.add_cog(cog)
+    cog.refresh_item_data.start()
