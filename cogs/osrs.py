@@ -384,18 +384,6 @@ class OSRS(commands.Cog):
 
         await ctx.success(f"Updated `{num_updated}` item(s).")
 
-        # The osbuddy api just 503s every time, keeping this commented in the hopes that it works in the future
-        # em = discord.Embed(title=':white_check_mark: Check here',
-        #                    url='https://rsbuddy.com/exchange/names.json',
-        #                    color=self.color)
-        # em.description = ("```py\n"
-        #                   "data = requests.get('https://rsbuddy.com/exchange/names.json').json() d = {}\n\n"
-        #                   "for item in data:\n"
-        #                   "\td[data[item]['name'].lower()] = {'id': item, 'name': data[item]['name']}"
-        #                   "```")
-
-        # await ctx.send(embed=em)
-
 
 async def setup(bot):
     await bot.add_cog(OSRS(bot))
