@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 from urllib.parse import quote_plus
 from typing import Union
 
@@ -333,12 +334,9 @@ class OSRS(commands.Cog):
         em.set_thumbnail(url=f"https://services.runescape.com/m=itemdb_oldschool/obj_big.gif?id={item_id}")
         em.add_field(name="Buying Price", value=format_price(item_price.get("high")))
         em.add_field(name="Selling Price", value=format_price(item_price.get("low")))
-        transaction_text = (
-            f"Last transaction: <t:{last_transaction}:R>"
-            if last_transaction is not None
-            else "Last transaction: unavailable"
-        )
-        em.set_footer(text=f"High = instant-buy • Low = instant-sell • {transaction_text}")
+        em.set_footer(text="Last transaction")
+        if last_transaction is not None:
+            em.timestamp = datetime.fromtimestamp(last_transaction, tz=timezone.utc)
 
         await ctx.send(embed=em)
 
