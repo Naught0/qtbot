@@ -320,13 +320,25 @@ class OSRS(commands.Cog):
         def format_price(price):
             return f"{price:,}gp" if price is not None else "n/a"
 
+        transaction_times = [
+            timestamp
+            for timestamp in (item_price.get("highTime"), item_price.get("lowTime"))
+            if timestamp is not None
+        ]
+        last_transaction = max(transaction_times) if transaction_times else None
+
         # Create pretty embed
         em = discord.Embed(title=item.capitalize(), color=self.color)
         em.url = f"https://oldschool.runescape.wiki/w/Special:Lookup?type=item&id={item_id}"
         em.set_thumbnail(url=f"https://services.runescape.com/m=itemdb_oldschool/obj_big.gif?id={item_id}")
         em.add_field(name="Buying Price", value=format_price(item_price.get("high")))
         em.add_field(name="Selling Price", value=format_price(item_price.get("low")))
-        em.set_footer(text="High = instant-buy price • Low = instant-sell price")
+        transaction_text = (
+            f"Last transaction: <t:{last_transaction}:R>"
+            if last_transaction is not None
+            else "Last transaction: unavailable"
+        )
+        em.set_footer(text=f"High = instant-buy • Low = instant-sell • {transaction_text}")
 
         await ctx.send(embed=em)
 
