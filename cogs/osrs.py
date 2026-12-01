@@ -20,9 +20,13 @@ class OSRS(commands.Cog):
 
         self.items_uri = "https://prices.runescape.wiki/api/v2/osrs/mapping"
         self.prices_uri = "https://prices.runescape.wiki/api/v2/osrs/latest"
-        self.api_headers = {"User-Agent": "Qtbot OSRS GE checker"}
+        self.api_headers = {
+            "User-Agent": "Qtbot OSRS GE checker (https://github.com/naught0/qtbot)"
+        }
 
-        self.player_uri = "http://services.runescape.com/m=hiscore_oldschool/index_lite.ws?player={}"
+        self.player_uri = (
+            "http://services.runescape.com/m=hiscore_oldschool/index_lite.ws?player={}"
+        )
         self.player_click_uri = "http://services.runescape.com/m=hiscore_oldschool/hiscorepersonal.ws?user1={}"
         self.skills = [
             "Overall",
@@ -117,7 +121,9 @@ class OSRS(commands.Cog):
     async def get_user_info(self, username: str) -> Union[dict, None]:
         """Helper method to see whether a user exists, if so, retrieves the data and formats it in a dict
         returns None otherwise"""
-        user_info = await aw.aio_get_text(self.aio_session, self.player_uri.format(quote_plus(username)))
+        user_info = await aw.aio_get_text(
+            self.aio_session, self.player_uri.format(quote_plus(username))
+        )
         if user_info is None:
             return None
 
@@ -128,7 +134,9 @@ class OSRS(commands.Cog):
         # -1's denote no rank or xp
         return dict(zip(self.skills, user_info.split()))
 
-    @commands.group(name="osrs", aliases=["hiscores", "hiscore", "rs"], invoke_without_command=True)
+    @commands.group(
+        name="osrs", aliases=["hiscores", "hiscore", "rs"], invoke_without_command=True
+    )
     async def _osrs(self, ctx, *, username: str = None):
         """Get information about your OSRS stats"""
         image = None
@@ -153,7 +161,9 @@ class OSRS(commands.Cog):
         )
         # See get_user_info for why things are wonky and split like this
         overall = user_info["Overall"].split(",")
-        em.add_field(name="Combat Level", value=self.calc_combat(user_info), inline=False)
+        em.add_field(
+            name="Combat Level", value=self.calc_combat(user_info), inline=False
+        )
         em.add_field(name="Total Level", value=f"{int(overall[1]):,}")
         em.add_field(name="Overall Rank", value=f"{int(overall[0]):,}")
 
@@ -243,18 +253,18 @@ class OSRS(commands.Cog):
         )
         col1 = [
             f":crossed_swords: Combat `{self.calc_combat(user_info)}`",
-            f':heart: Hitpoints `{self.get_level(user_info["Hitpoints"])}`',
-            f':dagger: Attack `{self.get_level(user_info["Attack"])}`',
-            f':fist: Strength `{self.get_level(user_info["Strength"])}`',
+            f":heart: Hitpoints `{self.get_level(user_info['Hitpoints'])}`",
+            f":dagger: Attack `{self.get_level(user_info['Attack'])}`",
+            f":fist: Strength `{self.get_level(user_info['Strength'])}`",
         ]
         col2 = [
-            f':shield: Defence `{self.get_level(user_info["Defense"])}`',
-            f':bow_and_arrow: Range `{self.get_level(user_info["Ranged"])}`',
-            f':sparkles: Magic `{self.get_level(user_info["Magic"])}`',
-            f':pray: Prayer `{self.get_level(user_info["Prayer"])}`',
+            f":shield: Defence `{self.get_level(user_info['Defense'])}`",
+            f":bow_and_arrow: Range `{self.get_level(user_info['Ranged'])}`",
+            f":sparkles: Magic `{self.get_level(user_info['Magic'])}`",
+            f":pray: Prayer `{self.get_level(user_info['Prayer'])}`",
         ]
-        em.add_field(name="\u200B", value="\n".join(col1))
-        em.add_field(name="\u200B", value="\n".join(col2))
+        em.add_field(name="\u200b", value="\n".join(col1))
+        em.add_field(name="\u200b", value="\n".join(col2))
 
         await ctx.send(embed=em)
 
@@ -316,7 +326,9 @@ class OSRS(commands.Cog):
             if item_price is None:
                 return await ctx.error("No recent GE price is available for that item.")
 
-            await self.redis_client.set(price_cache_key, json.dumps(item_price), ex=(5 * 60))
+            await self.redis_client.set(
+                price_cache_key, json.dumps(item_price), ex=(5 * 60)
+            )
 
         def format_price(price):
             return f"{price:,}gp" if price is not None else "n/a"
@@ -330,8 +342,12 @@ class OSRS(commands.Cog):
 
         # Create pretty embed
         em = discord.Embed(title=item.capitalize(), color=self.color)
-        em.url = f"https://oldschool.runescape.wiki/w/Special:Lookup?type=item&id={item_id}"
-        em.set_thumbnail(url=f"https://services.runescape.com/m=itemdb_oldschool/obj_big.gif?id={item_id}")
+        em.url = (
+            f"https://oldschool.runescape.wiki/w/Special:Lookup?type=item&id={item_id}"
+        )
+        em.set_thumbnail(
+            url=f"https://services.runescape.com/m=itemdb_oldschool/obj_big.gif?id={item_id}"
+        )
         em.add_field(name="Buying Price", value=format_price(item_price.get("high")))
         em.add_field(name="Selling Price", value=format_price(item_price.get("low")))
         em.set_footer(text="Last transaction")
