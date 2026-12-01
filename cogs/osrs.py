@@ -4,7 +4,7 @@ from urllib.parse import quote_plus
 from typing import Union
 
 import discord
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 from utils import aiohttp_wrap as aw
 from utils import dict_manip as dm
@@ -20,6 +20,7 @@ class OSRS(commands.Cog):
 
         self.items_uri = "https://prices.runescape.wiki/api/v2/osrs/mapping"
         self.prices_uri = "https://prices.runescape.wiki/api/v2/osrs/latest"
+        self.item_cache_key = "osrs_item_mapping"
         self.api_headers = {
             "User-Agent": "Qtbot OSRS GE checker (https://github.com/naught0/qtbot)"
         }
@@ -91,9 +92,42 @@ class OSRS(commands.Cog):
         self.user_missing = "Please either add a username or supply one."
         self.user_not_exist = "Couldn't find a user matching {}"
         self.color = discord.Color.dark_gold()
+        self.item_data = {}
 
-        with open("data/item-data.json") as f:
-            self.item_data = json.load(f)
+    def cog_unload(self):
+        self.refresh_item_data.cancel()
+
+    @tasks.loop(hours=24)
+    async def refresh_item_data(self):
+        """Refresh the GE item mapping once per day and cache it in Redis."""
+        cached_items = await self.redis_client.get(self.item_cache_key)
+        if cached_items:
+            self.item_data = json.loads(cached_items)
+
+        items = await aw.aio_get_json(
+            self.aio_session,
+            self.items_uri,
+            headers=self.api_headers,
+        )
+        if not items:
+            return
+
+        self.item_data = {
+            item["name"].lower(): {
+                "id": str(item["id"]),
+                "name": item["name"],
+            }
+            for item in items
+        }
+        await self.redis_client.set(
+            self.item_cache_key,
+            json.dumps(self.item_data),
+            ex=48 * 60 * 60,
+        )
+
+    @refresh_item_data.before_loop
+    async def before_refresh_item_data(self):
+        await self.bot.wait_until_ready()
 
     @staticmethod
     def get_level(stat: str) -> int:
@@ -299,6 +333,8 @@ class OSRS(commands.Cog):
     @_osrs.command(name="ge", invoke_without_command=True)
     async def ge_search(self, ctx, *, query):
         """Get the latest buying and selling prices of an OSRS item"""
+        if not self.item_data:
+            return await ctx.error("The OSRS GE item data is still loading. Try again shortly.")
 
         # All items in the JSON are lowercase
         item = query.lower()
@@ -356,50 +392,7 @@ class OSRS(commands.Cog):
 
         await ctx.send(embed=em)
 
-    @commands.command(name="geupdate")
-    @commands.is_owner()
-    async def _update(self, ctx):
-        """A command to update the OSRS GE item list"""
-        new_items = await aw.aio_get_json(
-            self.aio_session,
-            self.items_uri,
-            headers=self.api_headers,
-        )
-
-        if not new_items:
-            em = discord.Embed(
-                title=":no_entry_sign: The OSRS Wiki API is unavailable!",
-                color=discord.Color.dark_red(),
-            )
-
-            return await ctx.send(embed=em)
-
-        filtered_items = {
-            item["name"].lower(): {
-                "id": str(item["id"]),
-                "name": item["name"],
-            }
-            for item in new_items
-        }
-
-        if filtered_items == self.item_data:
-            em = discord.Embed(
-                title=":no_entry_sign: Items already up-to-date boss!",
-                color=discord.Color.dark_red(),
-            )
-
-            return await ctx.send(embed=em)
-
-        with open("data/item-data.json", "w") as f:
-            json.dump(filtered_items, f, indent=2)
-
-        num_updated = sum(
-            self.item_data.get(name) != item for name, item in filtered_items.items()
-        )
-        self.item_data = filtered_items
-
-        await ctx.success(f"Updated `{num_updated}` item(s).")
-
-
 async def setup(bot):
-    await bot.add_cog(OSRS(bot))
+    cog = OSRS(bot)
+    await bot.add_cog(cog)
+    cog.refresh_item_data.start()
